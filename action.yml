@@ -1,0 +1,77 @@
+name: "graveyard — Dead-End History Check"
+description: "Automatically warns when a PR overlaps reverted commits, abandoned packages, or closed-unmerged PRs mined from git history."
+author: "graveyard contributors"
+
+branding:
+  icon: "archive"
+  color: "gray-dark"
+
+inputs:
+  base-ref:
+    description: "Git base ref to diff against (defaults to PR base SHA or HEAD~1)"
+    required: false
+    default: ""
+  min-confidence:
+    description: "Minimum match confidence to report: high, medium, or low"
+    required: false
+    default: "medium"
+  fail-on:
+    description: "Fail the workflow if a match reaches this confidence: high, medium, low, or none"
+    required: false
+    default: "none"
+  since:
+    description: "Optional git history window for scanning (e.g. '2 years ago')"
+    required: false
+    default: ""
+  max-commits:
+    description: "Maximum number of commits to scan"
+    required: false
+    default: "5000"
+  include-github:
+    description: "Also mine closed-unmerged GitHub PRs using GITHUB_TOKEN"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+
+    - name: Run graveyard scan & diff
+      shell: bash
+      env:
+        BASE_REF: ${{ inputs.base-ref }}
+        MIN_CONFIDENCE: ${{ inputs.min-confidence }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        SINCE: ${{ inputs.since }}
+        MAX_COMMITS: ${{ inputs.max-commits }}
+        INCLUDE_GITHUB: ${{ inputs.include-github }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        SCAN_ARGS=("scan" "--max-commits" "$MAX_COMMITS")
+        if [ -n "$SINCE" ]; then
+          SCAN_ARGS+=("--since" "$SINCE")
+        fi
+        if [ "$INCLUDE_GITHUB" = "true" ]; then
+          SCAN_ARGS+=("--github")
+        fi
+
+        npx --yes graveyard "${SCAN_ARGS[@]}"
+
+        TARGET_REF="$BASE_REF"
+        if [ -z "$TARGET_REF" ] && [ -n "${{ github.event.pull_request.base.sha }}" ]; then
+          TARGET_REF="${{ github.event.pull_request.base.sha }}"
+        fi
+        if [ -z "$TARGET_REF" ]; then
+          TARGET_REF="HEAD~1"
+        fi
+
+        DIFF_ARGS=("diff" "$TARGET_REF" "--min-confidence" "$MIN_CONFIDENCE")
+        if [ "$FAIL_ON" != "none" ] && [ -n "$FAIL_ON" ]; then
+          DIFF_ARGS+=("--fail-on" "$FAIL_ON")
+        fi
+
+        npx --yes graveyard "${DIFF_ARGS[@]}"
